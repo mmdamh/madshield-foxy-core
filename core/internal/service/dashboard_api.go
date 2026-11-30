@@ -762,10 +762,10 @@ func (s *dashboardServer) handleNetwork(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]bool{"up": in.Up})
 }
 
-// handleReconnect opens a new upstream session now (Daemon.ReconnectUpstream)
+// handleReconnect opens a new upstream session now (Daemon.ReconnectUpstreamNow)
 // without restarting anything; it answers whether one could be replaced.
 func (s *dashboardServer) handleReconnect(w http.ResponseWriter, r *http.Request) {
-	err := s.d.ReconnectUpstream()
+	err := s.d.ReconnectUpstreamNow()
 	writeJSON(w, http.StatusOK, map[string]bool{"reconnected": err == nil})
 }
 

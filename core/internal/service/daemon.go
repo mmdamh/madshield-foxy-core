@@ -533,12 +533,12 @@ func (d *Daemon) NetworkChanged(up bool) {
 	d.networkChange(up)
 }
 
-// ReconnectUpstream opens a new upstream session now (the connection to the
+// ReconnectUpstreamNow opens a new upstream session now (the connection to the
 // proxy is dropped and made again, the way a network change does it), without
 // restarting the engine or the program and without telling the program the
 // network changed. The app's recovery uses it before anything heavier. It
 // reports whether a session could be replaced.
-func (d *Daemon) ReconnectUpstream() error {
+func (d *Daemon) ReconnectUpstreamNow() error {
 	engine := d.currentEngine()
 	if engine == nil {
 		return proxy.ErrNoUsableSession
