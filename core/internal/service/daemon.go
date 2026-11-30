@@ -268,6 +268,8 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 	// The handshake shape that connected last starts the next connection,
 	// also after the app restarted the program.
 	proxy.SetUpstreamShapeFile(filepath.Join(paths.Dir, upstreamShapeName))
+	// Likewise the proxy addresses that worked (and the ones that did not).
+	proxy.SetUpstreamEdgeFile(filepath.Join(paths.Dir, upstreamEdgesName))
 	return d, nil
 }
 
@@ -330,6 +332,7 @@ func (d *Daemon) Shutdown() {
 	case <-time.After(15 * time.Second):
 		logx.Warn("service shutdown timed out")
 	}
+	proxy.FlushUpstreamEdges()
 }
 
 // superviseEngine keeps the proxy engine running: it starts the engine,
@@ -530,6 +533,23 @@ func (d *Daemon) NetworkChanged(up bool) {
 	d.networkChange(up)
 }
 
+// ReconnectUpstream opens a new upstream session now (the connection to the
+// proxy is dropped and made again, the way a network change does it), without
+// restarting the engine or the program and without telling the program the
+// network changed. The app's recovery uses it before anything heavier. It
+// reports whether a session could be replaced.
+func (d *Daemon) ReconnectUpstream() error {
+	engine := d.currentEngine()
+	if engine == nil {
+		return proxy.ErrNoUsableSession
+	}
+	controller := engine.currentController()
+	if controller == nil {
+		return proxy.ErrNoUsableSession
+	}
+	return controller.Reconnect()
+}
+
 // networkChange acts on a network change, reported by the phone or seen by
 // watchNetwork.
 func (d *Daemon) networkChange(up bool) {
@@ -538,6 +558,8 @@ func (d *Daemon) networkChange(up bool) {
 	d.networkChangedAt = time.Now()
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
+	// What failed on the old network says nothing about the new one.
+	proxy.UpstreamNetworkChanged()
 	if !up {
 		return
 	}

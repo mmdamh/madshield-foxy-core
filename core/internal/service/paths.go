@@ -24,6 +24,9 @@ const (
 	serverListName    = "servers.json"
 	// upstreamShapeName keeps the TLS handshake shape that connected last.
 	upstreamShapeName = "upstream_shape.json"
+	// upstreamEdgesName keeps which addresses of the proxies' names completed a
+	// verified handshake (package edgebook): addresses and times only.
+	upstreamEdgesName = "upstream_edges.json"
 )
 
 type DataPaths struct {

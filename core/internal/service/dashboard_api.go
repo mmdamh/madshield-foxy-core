@@ -748,6 +748,27 @@ func (s *dashboardServer) handleRetry(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"retrying": true})
 }
 
+// handleNetwork takes the phone's network state (Daemon.NetworkChanged):
+// {"up": true} after a change (another network, or one back), {"up": false}
+// when none is left.
+func (s *dashboardServer) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Up bool `json:"up"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	s.d.NetworkChanged(in.Up)
+	writeJSON(w, http.StatusOK, map[string]bool{"up": in.Up})
+}
+
+// handleReconnect opens a new upstream session now (Daemon.ReconnectUpstream)
+// without restarting anything; it answers whether one could be replaced.
+func (s *dashboardServer) handleReconnect(w http.ResponseWriter, r *http.Request) {
+	err := s.d.ReconnectUpstream()
+	writeJSON(w, http.StatusOK, map[string]bool{"reconnected": err == nil})
+}
+
 // handlePower turns the proxy on or off (Daemon.SetOn): off closes its
 // port and, with the system proxy set, gives Windows its previous setting
 // back (systemProxySync); the API keeps running. It is not stored. "auto"

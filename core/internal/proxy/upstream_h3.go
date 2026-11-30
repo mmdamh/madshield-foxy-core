@@ -18,6 +18,7 @@ import (
 	"github.com/quic-go/quic-go/http3"
 
 	"github.com/mmdamh/madshield-foxy-core/core/internal/controlplane"
+	"github.com/mmdamh/madshield-foxy-core/core/internal/edgebook"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/egress"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/logx"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/resolver"
@@ -67,6 +68,18 @@ func newH3ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (
 	if len(ips) == 0 {
 		return nil, fmt.Errorf("no addresses for %s", host)
 	}
+	// The address that completed a handshake last time first, the ones that
+	// failed repeatedly left out for a while (package edgebook).
+	// QUIC (UDP) has its own entries: a network that drops UDP must not
+	// quarantine the addresses that work over TCP.
+	tracked := edgeTracked(host)
+	edgeKey := host + "|h3"
+	if tracked {
+		upstreamEdges.Observe(edgeKey, ips)
+		if ordered := upstreamEdges.Order(edgeKey, ips); len(ordered) > 0 {
+			ips = ordered
+		}
+	}
 
 	tlsCfg := &tls.Config{
 		RootCAs:    upstreamRoots.Load(),
@@ -111,12 +124,21 @@ func newH3ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (
 		if perAttempt > 0 {
 			attemptCtx, attemptCancel = context.WithTimeout(ctx, perAttempt)
 		}
+		began := time.Now()
 		c, err := quic.Dial(attemptCtx, uc, udpAddr, tlsCfg, quicCfg)
 		attemptCancel()
 		if err != nil {
 			_ = uc.Close()
 			lastErr = fmt.Errorf("dial %s: %w", udpAddr, err)
+			if tracked && ctx.Err() == nil {
+				// Only an attempt that ended on its own says something about the address.
+				upstreamEdges.Failed(edgeKey, ip, edgebook.Classify(err))
+			}
 			continue
+		}
+		if tracked {
+			// The QUIC handshake checked the certificate against host (tlsCfg.ServerName).
+			upstreamEdges.Verified(edgeKey, ip, time.Since(began))
 		}
 		conn = c
 		udpConn = uc

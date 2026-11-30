@@ -213,6 +213,8 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/system-proxy", s.handleSystemProxy)
 	mux.HandleFunc("POST /api/power", s.handlePower)
 	mux.HandleFunc("POST /api/retry", s.handleRetry)
+	mux.HandleFunc("POST /api/network", s.handleNetwork)
+	mux.HandleFunc("POST /api/reconnect", s.handleReconnect)
 
 	mux.HandleFunc("GET /api/accounts", s.handleAccounts)
 	mux.HandleFunc("POST /api/accounts/order", s.handleAccountOrder)

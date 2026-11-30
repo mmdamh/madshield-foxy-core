@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mmdamh/madshield-foxy-core/core/internal/dialrace"
+	"github.com/mmdamh/madshield-foxy-core/core/internal/edgebook"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/handshake"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/hellosplit"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/logx"
@@ -102,7 +103,15 @@ type shakeFunc func(ctx context.Context, raw net.Conn) (net.Conn, error)
 // sent back, which is missing when the network drops the hello.
 func connectShape(ctx context.Context, shape handshake.Shape, proxyHost string, shake shakeFunc) (upstreamLink, error) {
 	began := time.Now()
-	dialed, err := resolver.Dial(ctx, "tcp", proxyHost)
+	target := proxyHost
+	if addr, ok := pinnedAddr(ctx); ok {
+		// The address the edge book chose: only where the TCP connection goes
+		// changes. The server name and the certificate check below stay the proxy's.
+		if _, port, err := net.SplitHostPort(proxyHost); err == nil {
+			target = net.JoinHostPort(addr.String(), port)
+		}
+	}
+	dialed, err := resolver.Dial(ctx, "tcp", target)
 	if err != nil {
 		return upstreamLink{}, err
 	}
@@ -190,13 +199,13 @@ func echShake(name string, key []byte) shakeFunc {
 	}
 }
 
-// dialUpstreamTLS connects to proxyHost and completes TLS with proxyURL's
+// dialUpstreamShapes connects to proxyHost and completes TLS with proxyURL's
 // name, for HTTP/2. It starts with the shape that worked last, or with the
 // Firefox hello its User-Agent says it is; shapes that fail, or that have not
 // answered by the time upstreamShapeStagger passes, are followed by the
 // next shape, and the first connection to complete wins. A failure to
 // connect ends it: no other shape would get through.
-func dialUpstreamTLS(ctx context.Context, proxyURL *url.URL, proxyHost string) (net.Conn, *watchedConn, error) {
+func dialUpstreamShapes(ctx context.Context, proxyURL *url.URL, proxyHost string) (net.Conn, *watchedConn, error) {
 	name := proxyURL.Hostname()
 	echMaybe := handshake.ECHEligible(name) && !upstreamECH.Absent(name)
 	shapes := handshake.Order(handshake.Shapes(hellosplit.Configured(), echMaybe), rememberedShape())
@@ -213,7 +222,9 @@ func dialUpstreamTLS(ctx context.Context, proxyURL *url.URL, proxyHost string) (
 		Stagger: upstreamShapeStagger,
 		Fatal: func(err error) bool {
 			var failed *upstreamHandshakeError
-			return !errors.As(err, &failed)
+			// A certificate that does not verify is the same for every shape
+			// on this address: no other shape is tried, the next address is.
+			return !errors.As(err, &failed) || edgebook.IsCertError(err)
 		},
 		Discard: upstreamLink.discard,
 	})
