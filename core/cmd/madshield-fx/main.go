@@ -24,6 +24,8 @@
 //	MFX_SYSTEM_DNS                 optional, comma-separated IPs of the phone's own DNS servers (plain DNS, port 53): the
 //	                               "system" lookups of the core (its fallback when the encrypted resolvers are blocked)
 //	                               ask these, because a static Go binary on Android finds no /etc/resolv.conf
+//	MFX_UPSTREAM_PROXY             optional, host:port of MadShield's loopback SOCKS5 underlay (e.g. 127.0.0.1:1820);
+//	                               when set, ALL Mozilla/control-plane and tunnel-carrier TCP dials use it; HTTP/3 is disabled
 package main
 
 import (
@@ -139,6 +141,22 @@ func limitEgress() {
 
 // applyEnv writes the settings MadShield owns into config.json (created with the project's defaults when missing),
 // only when something changed.
+
+// configureUpstreamProxy makes the OpenVPN-backed loopback SOCKS5 listener the
+// only egress path for this core. An empty value explicitly disables any
+// persisted proxy, so a previous run can never leave a stale route active.
+func configureUpstreamProxy(cfg *config.Config, raw string) error {
+	address := config.CleanUpstreamProxy(raw)
+	cfg.Network.UpstreamProxy = address
+	cfg.Network.UpstreamProxyEnabled = address != ""
+	cfg.Network.UpstreamProxyUsername = ""
+	cfg.Network.UpstreamProxyPassword = ""
+	if address == "" {
+		return nil
+	}
+	return config.ValidateUpstreamProxy(cfg.Network, cfg.Proxy.Listen)
+}
+
 func applyEnv(path string) error {
 	socksPort, err := port("MFX_SOCKS_PORT")
 	if err != nil {
@@ -171,9 +189,9 @@ func applyEnv(path string) error {
 	cfg.Network.APIRelay = ""
 	cfg.Network.GuardianEndpoint = guardian.DefaultEndpoint // the account's token goes to Mozilla's service only
 	cfg.Proxy.Server = ""                                   // the server is chosen from Mozilla's list by country
-	cfg.Network.UpstreamProxyEnabled = false
-	cfg.Network.UpstreamProxy = ""
-	cfg.Network.UpstreamProxyUsername, cfg.Network.UpstreamProxyPassword = "", ""
+	if err := configureUpstreamProxy(&cfg, os.Getenv("MFX_UPSTREAM_PROXY")); err != nil {
+		return fmt.Errorf("MFX_UPSTREAM_PROXY: %w", err)
+	}
 	cfg.SystemProxy.Mode = config.SystemProxyClear
 	cfg.Tun.Programs = []config.TunProgram{}
 	if v := strings.TrimSpace(os.Getenv("MFX_DNS")); v != "" {
