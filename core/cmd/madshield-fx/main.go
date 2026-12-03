@@ -25,6 +25,8 @@
 //	                               "system" lookups of the core (its fallback when the encrypted resolvers are blocked)
 //	                               ask these, because a static Go binary on Android finds no /etc/resolv.conf
 //	MFX_UPSTREAM_PROXY             optional, host:port of MadShield's loopback SOCKS5 underlay (e.g. 127.0.0.1:1820);
+//	MFX_UPSTREAM_PROXY_USERNAME    optional RFC 1929 username for that local SOCKS5 listener
+//	MFX_UPSTREAM_PROXY_PASSWORD    optional RFC 1929 password for that local SOCKS5 listener;
 //	                               when set, ALL Mozilla/control-plane and tunnel-carrier TCP dials use it; HTTP/3 is disabled
 package main
 
@@ -149,9 +151,11 @@ func configureUpstreamProxy(cfg *config.Config, raw string) error {
 	address := config.CleanUpstreamProxy(raw)
 	cfg.Network.UpstreamProxy = address
 	cfg.Network.UpstreamProxyEnabled = address != ""
-	cfg.Network.UpstreamProxyUsername = ""
-	cfg.Network.UpstreamProxyPassword = ""
+	cfg.Network.UpstreamProxyUsername = strings.TrimSpace(os.Getenv("MFX_UPSTREAM_PROXY_USERNAME"))
+	cfg.Network.UpstreamProxyPassword = strings.TrimSpace(os.Getenv("MFX_UPSTREAM_PROXY_PASSWORD"))
 	if address == "" {
+		cfg.Network.UpstreamProxyUsername = ""
+		cfg.Network.UpstreamProxyPassword = ""
 		return nil
 	}
 	return config.ValidateUpstreamProxy(cfg.Network, cfg.Proxy.Listen)
