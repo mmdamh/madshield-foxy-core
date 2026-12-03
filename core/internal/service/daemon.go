@@ -186,6 +186,8 @@ type Daemon struct {
 
 	mu  sync.Mutex
 	cfg config.Config
+	// ephemeralUpstreamProxy keeps the mobile app's random loopback SOCKS credentials in memory only.
+	ephemeralUpstreamProxy bool
 	// off keeps the proxy engine stopped (SetOn); Off sets it before Run.
 	off bool
 	// autoConnect is set while the system proxy waits for auto-connect's
@@ -767,7 +769,7 @@ func (d *Daemon) accountsChanged() error {
 	cfg := d.cfg
 	d.mu.Unlock()
 	if changed {
-		if err := config.Save(d.paths.Config, cfg); err != nil {
+		if err := d.persistConfig(cfg); err != nil {
 			return fmt.Errorf("saving account order: %w", err)
 		}
 	}
@@ -952,7 +954,50 @@ func (d *Daemon) refreshAccountUsage(id string) error {
 }
 
 func (d *Daemon) saveConfig() error {
-	return config.Save(d.paths.Config, d.config())
+	return d.persistConfig(d.config())
+}
+
+// persistConfig strips the process-local OpenVPN SOCKS credentials before
+// every write. They are regenerated per VPN session and must never reach disk.
+func (d *Daemon) persistConfig(cfg config.Config) error {
+	d.mu.Lock()
+	ephemeral := d.ephemeralUpstreamProxy
+	d.mu.Unlock()
+	if ephemeral {
+		cfg.Network.UpstreamProxyEnabled = false
+		cfg.Network.UpstreamProxy = ""
+		cfg.Network.UpstreamProxyUsername = ""
+		cfg.Network.UpstreamProxyPassword = ""
+	}
+	return config.Save(d.paths.Config, cfg)
+}
+
+// SetUpstreamProxy installs a process-local upstream SOCKS endpoint. It is
+// used by the Android wrapper only; credentials are never persisted.
+func (d *Daemon) SetUpstreamProxy(address, username, password string) error {
+	next := d.config()
+	next.Network.UpstreamProxy = config.CleanUpstreamProxy(address)
+	next.Network.UpstreamProxyEnabled = next.Network.UpstreamProxy != ""
+	next.Network.UpstreamProxyUsername = strings.TrimSpace(username)
+	next.Network.UpstreamProxyPassword = strings.TrimSpace(password)
+	if next.Network.UpstreamProxy == "" {
+		next.Network.UpstreamProxyUsername = ""
+		next.Network.UpstreamProxyPassword = ""
+	} else if err := config.ValidateUpstreamProxy(next.Network, next.Proxy.Listen); err != nil {
+		return err
+	}
+	if err := configureAPIRelay(next.Network); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.cfg = next
+	d.ephemeralUpstreamProxy = next.Network.UpstreamProxyEnabled
+	running := d.engine != nil
+	d.mu.Unlock()
+	if running {
+		d.RequestRestart()
+	}
+	return nil
 }
 
 // settingsChange describes what an accepted settings update requires.
@@ -1017,7 +1062,7 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 			return settingsChange{}, fmt.Errorf("invalid network.api_relay: %w", err)
 		}
 	}
-	if err := config.Save(d.paths.Config, next); err != nil {
+	if err := d.persistConfig(next); err != nil {
 		return settingsChange{}, err
 	}
 	d.mu.Lock()

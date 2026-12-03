@@ -105,6 +105,13 @@ func run(dataDir string) error {
 	if err != nil {
 		return err
 	}
+	if err := d.SetUpstreamProxy(
+		os.Getenv("MFX_UPSTREAM_PROXY"),
+		os.Getenv("MFX_UPSTREAM_PROXY_USERNAME"),
+		os.Getenv("MFX_UPSTREAM_PROXY_PASSWORD"),
+	); err != nil {
+		return fmt.Errorf("MFX_UPSTREAM_PROXY: %w", err)
+	}
 	d.RequireLocalToken()
 	d.Off() // the proxy stays off until the app presses its button (POST /api/power)
 
@@ -193,9 +200,15 @@ func applyEnv(path string) error {
 	cfg.Network.APIRelay = ""
 	cfg.Network.GuardianEndpoint = guardian.DefaultEndpoint // the account's token goes to Mozilla's service only
 	cfg.Proxy.Server = ""                                   // the server is chosen from Mozilla's list by country
-	if err := configureUpstreamProxy(&cfg, os.Getenv("MFX_UPSTREAM_PROXY")); err != nil {
+	// Validate the ephemeral underlay, but never write its random credentials to config.json.
+	probe := cfg
+	if err := configureUpstreamProxy(&probe, os.Getenv("MFX_UPSTREAM_PROXY")); err != nil {
 		return fmt.Errorf("MFX_UPSTREAM_PROXY: %w", err)
 	}
+	cfg.Network.UpstreamProxyEnabled = false
+	cfg.Network.UpstreamProxy = ""
+	cfg.Network.UpstreamProxyUsername = ""
+	cfg.Network.UpstreamProxyPassword = ""
 	cfg.SystemProxy.Mode = config.SystemProxyClear
 	cfg.Tun.Programs = []config.TunProgram{}
 	if v := strings.TrimSpace(os.Getenv("MFX_DNS")); v != "" {
