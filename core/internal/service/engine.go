@@ -48,7 +48,7 @@ type proxyEngine struct {
 	// tunSOCKS serves the TUN listener's connections (tun.go).
 	tunSOCKS  *proxy.SOCKSServer
 	transport string
-	// fellBackToH2 is set when HTTP/3 was configured but did not connect,
+	// fellBackToH2 is set when HTTP/3 (or HTTP/1.1) was configured but did not connect,
 	// so the engine uses HTTP/2 (connectEngine).
 	fellBackToH2 atomic.Bool
 	startedAt    time.Time
@@ -92,6 +92,7 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 			Guardian:   cfg.Network.GuardianEndpoint,
 			Timeout:    connectTimeout,
 			UseH3:      engineTransport(cfg) == "h3",
+			UseH1:      engineTransport(cfg) == "h1",
 			Sessions:   cfg.Proxy.UpstreamConnections,
 			StatusFile: d.paths.Status,
 			Accounts:   d.pool,
@@ -253,6 +254,16 @@ func (d *Daemon) connectEngine(e *proxyEngine) (*proxy.Controller, error) {
 		// server through over TCP: HTTP/2 for this engine instead.
 		logx.Warn("HTTP/3 did not connect; using HTTP/2 instead proxy=%s err=%s", selected.Addr, logx.Err(err))
 		upstream.UseH3, withPass.UseH3 = false, false
+		controller, err = proxy.NewController(withPass)
+		if err == nil {
+			e.fellBackToH2.Store(true)
+		}
+	}
+	if err != nil && upstream.UseH1 && proxy.HTTP1Unavailable(err) {
+		// A server that answers the HTTP/1.1 offer with another protocol will
+		// not take it on another try: HTTP/2 for this engine instead.
+		logx.Warn("the proxy does not take HTTP/1.1; using HTTP/2 instead proxy=%s err=%s", selected.Addr, logx.Err(err))
+		upstream.UseH1, withPass.UseH1 = false, false
 		controller, err = proxy.NewController(withPass)
 		if err == nil {
 			e.fellBackToH2.Store(true)
@@ -538,17 +549,17 @@ func (d *Daemon) firefoxVersion() string {
 	return version
 }
 
-// engineTransport is proxy.transport, or "h2" through an upstream proxy: a
-// SOCKS5 connection is TCP, and QUIC is not.
+// engineTransport is proxy.transport, or "h2" for "h3" through an upstream
+// proxy: a SOCKS5 connection is TCP, and QUIC is not. "h1" is TCP and stays.
 func engineTransport(cfg config.Config) string {
-	if cfg.Network.UpstreamProxyInUse() != "" {
+	if cfg.Network.UpstreamProxyInUse() != "" && cfg.Proxy.Transport == "h3" {
 		return "h2"
 	}
 	return cfg.Proxy.Transport
 }
 
 // currentTransport is the transport the engine uses: proxy.transport, or
-// "h2" after HTTP/3 did not connect.
+// "h2" after HTTP/3 or HTTP/1.1 did not connect.
 func (e *proxyEngine) currentTransport() string {
 	if e.fellBackToH2.Load() {
 		return "h2"

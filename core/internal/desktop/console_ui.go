@@ -1100,8 +1100,11 @@ func locationText(st *service.StatusView) string {
 }
 
 func transportLabel(t string) string {
-	if t == "h3" {
+	switch t {
+	case "h3":
 		return "HTTP/3"
+	case "h1":
+		return "HTTP/1.1"
 	}
 	return "HTTP/2"
 }

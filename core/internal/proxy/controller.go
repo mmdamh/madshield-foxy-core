@@ -33,12 +33,15 @@ type managedSession struct {
 }
 
 type ControllerConfig struct {
-	Guardian   string
-	ProxyURL   *url.URL
-	Timeout    time.Duration
-	Auth       *runtimeAuth
-	Pass       *guardian.ProxyPassInfo
-	UseH3      bool
+	Guardian string
+	ProxyURL *url.URL
+	Timeout  time.Duration
+	Auth     *runtimeAuth
+	Pass     *guardian.ProxyPassInfo
+	UseH3    bool
+	// UseH1 makes every tunnel a TLS connection of its own carrying an
+	// HTTP/1.1 CONNECT (upstream_h1.go). Ignored when UseH3 is set.
+	UseH1      bool
 	Sessions   int
 	StatusFile string
 	Accounts   *AccountPool // optional; multi-account mode with threshold failover
@@ -127,13 +130,18 @@ type Controller struct {
 
 func NewController(cfg ControllerConfig) (*Controller, error) {
 	var baseDial sessionDialer
-	if cfg.UseH3 {
+	switch {
+	case cfg.UseH3:
 		// HTTP/3 sessions cannot be cancelled while dialing: a race's
 		// losers run to their timeout.
 		baseDial = func(_ context.Context, target *url.URL, token string) (proxySession, error) {
 			return newH3ProxySession(target, token, cfg.Timeout)
 		}
-	} else {
+	case cfg.UseH1:
+		baseDial = func(ctx context.Context, target *url.URL, token string) (proxySession, error) {
+			return newH1ProxySessionContext(ctx, target, token, cfg.Timeout)
+		}
+	default:
 		baseDial = func(ctx context.Context, target *url.URL, token string) (proxySession, error) {
 			return newH2ProxySessionContext(ctx, target, token, cfg.Timeout)
 		}
@@ -144,6 +152,11 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 	sessions := cfg.Sessions
 	if sessions < 1 {
 		sessions = defaultUpstreamConnections
+	}
+	if cfg.UseH1 && !cfg.UseH3 {
+		// A session of the HTTP/1.1 transport already makes a connection per
+		// tunnel; a pool of them would only add idle connections.
+		sessions = 1
 	}
 	// A pool stays on the server it was made for: after a failover, the
 	// slots it replenishes belong to a session being drained. first, when

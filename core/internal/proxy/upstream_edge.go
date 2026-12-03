@@ -122,8 +122,8 @@ func dialUpstreamEdges(ctx context.Context, proxyURL *url.URL, proxyHost, name s
 			return upstreamLink{conn: conn, raw: raw}, nil
 		},
 		Discard: upstreamLink.discard,
-		// A proxy that does not speak HTTP/2 does not on its other addresses either.
-		Fatal: func(err error) bool { return errors.Is(err, errProxyHTTP2Unavailable) },
+		// A proxy that does not speak the protocol asked for does not on its other addresses either.
+		Fatal: isProtoUnavailable,
 		Discover: func(ctx context.Context) ([]netip.Addr, error) {
 			return resolver.LookupFresh(ctx, name)
 		},

@@ -16,6 +16,11 @@ var (
 	// network cuts connections and the program reconnects.
 	upstreamTLSSessions     = tls.NewLRUClientSessionCache(32)
 	upstreamFirefoxSessions = utls.NewLRUClientSessionCache(32)
+	// The HTTP/1.1 transport has caches of its own: a ticket from a
+	// connection that offered h2 must not be offered to a server for one that
+	// asks for 1.1 only, and the reverse.
+	upstreamTLSSessionsH1     = tls.NewLRUClientSessionCache(32)
+	upstreamFirefoxSessionsH1 = utls.NewLRUClientSessionCache(32)
 
 	// upstreamGoTLS is set while the handshake shape that last connected
 	// sends Go's hello, not Firefox's (the connection race, in
@@ -29,6 +34,11 @@ var (
 // Firefox keeps from one connection to the next. A spec is good for one
 // connection.
 func firefoxHello() *utls.ClientHelloSpec {
+	return firefoxHelloFor(upstreamALPN(alpnProtoH2))
+}
+
+// firefoxHelloFor is firefoxHello with alpn in the ALPN extension.
+func firefoxHelloFor(alpn []string) *utls.ClientHelloSpec {
 	return &utls.ClientHelloSpec{
 		TLSVersMin: utls.VersionTLS12,
 		TLSVersMax: utls.VersionTLS13,
@@ -59,7 +69,7 @@ func firefoxHello() *utls.ClientHelloSpec {
 			}},
 			&utls.SupportedPointsExtension{SupportedPoints: []uint8{0}},
 			&utls.SessionTicketExtension{},
-			&utls.ALPNExtension{AlpnProtocols: []string{"h2", "http/1.1"}},
+			&utls.ALPNExtension{AlpnProtocols: alpn},
 			&utls.StatusRequestExtension{},
 			&utls.FakeDelegatedCredentialsExtension{SupportedSignatureAlgorithms: []utls.SignatureScheme{
 				utls.ECDSAWithP256AndSHA256, utls.ECDSAWithP384AndSHA384, utls.ECDSAWithP521AndSHA512, utls.ECDSAWithSHA1,
@@ -94,38 +104,48 @@ func firefoxHello() *utls.ClientHelloSpec {
 
 // firefoxHandshake completes TLS on raw with Firefox's hello.
 func firefoxHandshake(ctx context.Context, raw net.Conn, name string) (net.Conn, error) {
+	proto := upstreamProtoOf(ctx)
+	sessions := upstreamFirefoxSessions
+	if proto == alpnProtoHTTP1 {
+		sessions = upstreamFirefoxSessionsH1
+	}
 	conn := utls.UClient(raw, &utls.Config{
 		RootCAs:            upstreamRoots.Load(),
 		ServerName:         name,
-		ClientSessionCache: upstreamFirefoxSessions,
+		ClientSessionCache: sessions,
 		OmitEmptyPsk:       true,
 	}, utls.HelloCustom)
-	if err := conn.ApplyPreset(firefoxHello()); err != nil {
+	if err := conn.ApplyPreset(firefoxHelloFor(upstreamALPN(proto))); err != nil {
 		return nil, err
 	}
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return nil, err
 	}
-	if conn.ConnectionState().NegotiatedProtocol != "h2" {
-		return nil, errProxyHTTP2Unavailable
+	if !protoAccepted(proto, conn.ConnectionState().NegotiatedProtocol) {
+		return nil, protoUnavailable(proto)
 	}
 	return conn, nil
 }
 
 // goHandshake completes TLS on raw with Go's own hello.
 func goHandshake(ctx context.Context, raw net.Conn, name string) (net.Conn, error) {
+	proto := upstreamProtoOf(ctx)
+	sessions := upstreamTLSSessions
+	if proto == alpnProtoHTTP1 {
+		sessions = upstreamTLSSessionsH1
+	}
 	conn := tls.Client(raw, &tls.Config{
 		RootCAs:            upstreamRoots.Load(),
 		ServerName:         name,
 		MinVersion:         tls.VersionTLS12,
-		NextProtos:         []string{"h2"},
-		ClientSessionCache: upstreamTLSSessions,
+		NextProtos:         goALPN(proto),
+		ClientSessionCache: sessions,
 	})
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return nil, err
 	}
-	if conn.ConnectionState().NegotiatedProtocol != "h2" {
-		return nil, errProxyHTTP2Unavailable
+	if !protoAccepted(proto, conn.ConnectionState().NegotiatedProtocol) {
+		return nil, protoUnavailable(proto)
 	}
 	return conn, nil
 }

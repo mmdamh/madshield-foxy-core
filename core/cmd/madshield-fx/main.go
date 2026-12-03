@@ -20,7 +20,7 @@
 //	MFX_GUARDIAN_RELAY             optional: https address of the user's own Guardian relay (relay.go); never a default
 //	MFX_UPSTREAM_CONNS             optional, 1 to 4: parallel sessions to Mozilla's proxy (proxy.upstream_connections); a
 //	                               network that throttles each connection on its own gives more speed with more of them
-//	MFX_TRANSPORT                  optional: h2 (HTTP/2 over TCP) or h3 (HTTP/3 over QUIC) to Mozilla's proxy (proxy.transport)
+//	MFX_TRANSPORT                  optional: h2 (HTTP/2 over TCP), h3 (HTTP/3 over QUIC), or h1 (a TLS connection per tunnel, HTTP/1.1) to Mozilla's proxy (proxy.transport)
 //	MFX_SYSTEM_DNS                 optional, comma-separated IPs of the phone's own DNS servers (plain DNS, port 53): the
 //	                               "system" lookups of the core (its fallback when the encrypted resolvers are blocked)
 //	                               ask these, because a static Go binary on Android finds no /etc/resolv.conf
@@ -212,7 +212,7 @@ func applyEnv(path string) error {
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("MFX_TRANSPORT")); v != "" {
-		if v == "h2" || v == "h3" {
+		if v == "h2" || v == "h3" || v == "h1" {
 			cfg.Proxy.Transport = v
 		} else {
 			fmt.Fprintf(os.Stderr, "[madshield-fx] ignoring MFX_TRANSPORT=%q\n", v)

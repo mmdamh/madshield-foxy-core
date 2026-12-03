@@ -192,7 +192,8 @@ type Proxy struct {
 	Country string `json:"country"`
 	// Server pins an exact upstream host:port.
 	Server string `json:"server"`
-	// Transport is "h2" (HTTP/2 over TCP) or "h3" (HTTP/3 over QUIC).
+	// Transport is "h2" (HTTP/2 over TCP), "h3" (HTTP/3 over QUIC), or "h1"
+	// (a TLS connection per tunnel carrying an HTTP/1.1 CONNECT).
 	Transport           string `json:"transport"`
 	UpstreamConnections int    `json:"upstream_connections"`
 	MaxConnections      int    `json:"max_connections"`
@@ -611,8 +612,8 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(p.Country) != "" && strings.TrimSpace(p.Server) != "" {
 		return errors.New("proxy.country and proxy.server are mutually exclusive")
 	}
-	if p.Transport != "h2" && p.Transport != "h3" {
-		return fmt.Errorf("proxy.transport must be \"h2\" or \"h3\", not %q", p.Transport)
+	if p.Transport != "h2" && p.Transport != "h3" && p.Transport != "h1" {
+		return fmt.Errorf("proxy.transport must be \"h2\", \"h3\", or \"h1\", not %q", p.Transport)
 	}
 	if p.UpstreamConnections < 1 {
 		return errors.New("proxy.upstream_connections must be at least 1")

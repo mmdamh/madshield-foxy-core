@@ -132,6 +132,10 @@ func connectShape(ctx context.Context, shape handshake.Shape, proxyHost string, 
 	switch {
 	case err == nil && ctx.Err() != nil:
 		logx.Debug("upstream TLS finished after another shape had connected proxy=%s shape=%s", proxyHost, shape)
+	case err == nil && upstreamProtoOf(ctx) == alpnProtoHTTP1:
+		// One connection per tunnel: a line for each would fill the log.
+		logx.Debug("upstream TLS established proxy=%s ip=%s shape=%s tcp_connect=%s first_reply=%s total=%s",
+			proxyHost, remote, shape, connected.Round(time.Millisecond), firstReply, took)
 	case err == nil:
 		logx.Info("upstream TLS established proxy=%s ip=%s shape=%s tcp_connect=%s first_reply=%s total=%s",
 			proxyHost, remote, shape, connected.Round(time.Millisecond), firstReply, took)
@@ -143,7 +147,7 @@ func connectShape(ctx context.Context, shape handshake.Shape, proxyHost string, 
 	}
 	if err != nil {
 		_ = raw.Close()
-		if errors.Is(err, errProxyHTTP2Unavailable) {
+		if isProtoUnavailable(err) {
 			return upstreamLink{}, err
 		}
 		return upstreamLink{}, &upstreamHandshakeError{err}
@@ -207,7 +211,8 @@ func echShake(name string, key []byte) shakeFunc {
 // connect ends it: no other shape would get through.
 func dialUpstreamShapes(ctx context.Context, proxyURL *url.URL, proxyHost string) (net.Conn, *watchedConn, error) {
 	name := proxyURL.Hostname()
-	echMaybe := handshake.ECHEligible(name) && !upstreamECH.Absent(name)
+	// ECH's handshake offers h2 only, so a connection for HTTP/1.1 goes without it.
+	echMaybe := upstreamProtoOf(ctx) == alpnProtoH2 && handshake.ECHEligible(name) && !upstreamECH.Absent(name)
 	shapes := handshake.Order(handshake.Shapes(hellosplit.Configured(), echMaybe), rememberedShape())
 	attempts := make([]dialrace.Attempt[upstreamLink], len(shapes))
 	for i, shape := range shapes {
