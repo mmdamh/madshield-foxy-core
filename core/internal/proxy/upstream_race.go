@@ -132,8 +132,8 @@ func connectShape(ctx context.Context, shape handshake.Shape, proxyHost string, 
 	switch {
 	case err == nil && ctx.Err() != nil:
 		logx.Debug("upstream TLS finished after another shape had connected proxy=%s shape=%s", proxyHost, shape)
-	case err == nil && upstreamProtoOf(ctx) == alpnProtoHTTP1:
-		// One connection per tunnel: a line for each would fill the log.
+	case err == nil && (upstreamProtoOf(ctx) == alpnProtoHTTP1 || quietUpstreamLog(ctx)):
+		// One connection per tunnel, or per address of a scan: a line for each would fill the log.
 		logx.Debug("upstream TLS established proxy=%s ip=%s shape=%s tcp_connect=%s first_reply=%s total=%s",
 			proxyHost, remote, shape, connected.Round(time.Millisecond), firstReply, took)
 	case err == nil:
@@ -141,6 +141,8 @@ func connectShape(ctx context.Context, shape handshake.Shape, proxyHost string, 
 			proxyHost, remote, shape, connected.Round(time.Millisecond), firstReply, took)
 	case errors.Is(err, context.Canceled):
 		logx.Debug("upstream TLS cancelled, another shape connected first proxy=%s ip=%s shape=%s", proxyHost, remote, shape)
+	case quietUpstreamLog(ctx):
+		logx.Debug("upstream TLS failed proxy=%s ip=%s shape=%s total=%s err=%s", proxyHost, remote, shape, took, logx.Err(err))
 	default:
 		logx.Info("upstream TLS failed proxy=%s ip=%s shape=%s tcp_connect=%s first_reply=%s total=%s err=%s",
 			proxyHost, remote, shape, connected.Round(time.Millisecond), firstReply, took, logx.Err(err))

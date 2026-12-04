@@ -48,6 +48,7 @@ func SetUpstreamEdgeFile(file string) {
 
 // FlushUpstreamEdges writes the book now (the program is stopping).
 func FlushUpstreamEdges() {
+	upstreamScan.stop()
 	if err := upstreamEdges.Flush(); err != nil {
 		logx.Warn("saving the remembered proxy addresses failed err=%s", logx.Err(err))
 	}
@@ -57,6 +58,7 @@ func FlushUpstreamEdges() {
 // network. Addresses that completed a verified handshake stay.
 func UpstreamNetworkChanged() {
 	upstreamEdges.NetworkChanged()
+	upstreamScan.networkChanged()
 	logx.Debug("remembered proxy address failures cleared after a network change")
 }
 
@@ -98,6 +100,7 @@ func dialUpstreamTLS(ctx context.Context, proxyURL *url.URL, proxyHost string) (
 		cancel()
 		if err == nil && len(addrs) > 0 {
 			upstreamEdges.Observe(name, addrs)
+			upstreamScan.maybeStart(proxyURL, proxyHost, name, addrs, upstreamEdges)
 			conn, raw, err := dialUpstreamEdges(ctx, proxyURL, proxyHost, name, addrs)
 			if !errors.Is(err, edgebook.ErrNoAddress) {
 				return conn, raw, err

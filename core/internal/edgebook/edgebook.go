@@ -448,6 +448,22 @@ func (b *Book) Trusted(host string, addr netip.Addr) bool {
 	return e != nil && e.trusted(b.now())
 }
 
+// RTT is the connection time remembered for addr (zero when none was
+// measured, or when the address is not trusted).
+func (b *Book) RTT(host string, addr netip.Addr) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	hs := b.host(host, false)
+	if hs == nil {
+		return 0
+	}
+	e := hs.addrs[addr.Unmap()]
+	if e == nil || !e.trusted(b.now()) {
+		return 0
+	}
+	return time.Duration(e.RTTms) * time.Millisecond
+}
+
 // Quarantined reports whether addr is quarantined now.
 func (b *Book) Quarantined(host string, addr netip.Addr) bool {
 	b.mu.Lock()

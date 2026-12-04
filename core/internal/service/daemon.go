@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -270,6 +271,17 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 	proxy.SetUpstreamShapeFile(filepath.Join(paths.Dir, upstreamShapeName))
 	// Likewise the proxy addresses that worked (and the ones that did not).
 	proxy.SetUpstreamEdgeFile(filepath.Join(paths.Dir, upstreamEdgesName))
+	// A scan for a faster address of the proxy runs only when the app asks for
+	// it (MFX_EDGE_SCAN=1); one that finds a much faster address has the
+	// session reopened, which starts with it.
+	proxy.EnableUpstreamEdgeScan(strings.TrimSpace(os.Getenv("MFX_EDGE_SCAN")) == "1")
+	proxy.SetUpstreamEdgeScanBetter(func() {
+		go func() {
+			if err := d.ReconnectUpstreamNow(); err != nil {
+				logx.Debug("reopening the upstream session on a faster address failed err=%s", logx.Err(err))
+			}
+		}()
+	})
 	return d, nil
 }
 

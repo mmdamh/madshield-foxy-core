@@ -465,3 +465,19 @@ func TestConcurrentUseIsSafe(t *testing.T) {
 		t.Fatal("bound violated under concurrency")
 	}
 }
+
+func TestRTTIsRememberedForTrustedAddressesOnly(t *testing.T) {
+	b, c := newBook()
+	a := ip("203.0.113.1")
+	if got := b.RTT(host, a); got != 0 {
+		t.Fatalf("RTT of an unknown address = %v, want 0", got)
+	}
+	b.Verified(host, a, 120*time.Millisecond)
+	if got := b.RTT(host, a); got != 120*time.Millisecond {
+		t.Fatalf("RTT = %v, want 120ms", got)
+	}
+	c.advance(VerifiedTTL + time.Hour)
+	if got := b.RTT(host, a); got != 0 {
+		t.Fatalf("RTT of an expired address = %v, want 0", got)
+	}
+}
