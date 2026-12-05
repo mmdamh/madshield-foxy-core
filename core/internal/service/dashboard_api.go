@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -760,6 +761,55 @@ func (s *dashboardServer) handleNetwork(w http.ResponseWriter, r *http.Request) 
 	}
 	s.d.NetworkChanged(in.Up)
 	writeJSON(w, http.StatusOK, map[string]bool{"up": in.Up})
+}
+
+// handleIdle takes the phone app's word that the device is idle (screen off,
+// almost no traffic) or no longer is: quiet upstream sessions then PING less
+// often, and all of them PING at once when it stops (proxy.SetKeepAliveIdle).
+func (s *dashboardServer) handleIdle(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Idle bool `json:"idle"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	proxy.SetKeepAliveIdle(in.Idle)
+	writeJSON(w, http.StatusOK, map[string]bool{"idle": in.Idle})
+}
+
+// runtimeView is what GET /api/runtime shows of the Go runtime, so the
+// phone app's Diagnostics can show real numbers before anyone tunes
+// GOGC or GOMEMLIMIT.
+type runtimeView struct {
+	Goroutines    int     `json:"goroutines"`
+	HeapInuse     uint64  `json:"heap_inuse"`
+	HeapSys       uint64  `json:"heap_sys"`
+	Sys           uint64  `json:"sys"`
+	NumGC         uint32  `json:"num_gc"`
+	PauseTotalNs  uint64  `json:"pause_total_ns"`
+	GCCPUFraction float64 `json:"gc_cpu_fraction"`
+	MaxProcs      int     `json:"max_procs"`
+	MemoryLimit   int64   `json:"memory_limit"`
+	KeepAliveIdle bool    `json:"keepalive_idle"`
+}
+
+// handleRuntime reads the runtime's statistics. ReadMemStats stops the
+// world for a moment, so it runs only when asked.
+func (s *dashboardServer) handleRuntime(w http.ResponseWriter, r *http.Request) {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	writeJSON(w, http.StatusOK, runtimeView{
+		Goroutines:    runtime.NumGoroutine(),
+		HeapInuse:     m.HeapInuse,
+		HeapSys:       m.HeapSys,
+		Sys:           m.Sys,
+		NumGC:         m.NumGC,
+		PauseTotalNs:  m.PauseTotalNs,
+		GCCPUFraction: m.GCCPUFraction,
+		MaxProcs:      runtime.GOMAXPROCS(0),
+		MemoryLimit:   debug.SetMemoryLimit(-1),
+		KeepAliveIdle: proxy.KeepAliveIdle(),
+	})
 }
 
 // handleReconnect opens a new upstream session now (Daemon.ReconnectUpstreamNow)

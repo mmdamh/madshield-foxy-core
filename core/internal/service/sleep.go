@@ -260,6 +260,13 @@ func (d *Daemon) registerDevices() {
 // sleepWhenIdle puts the engine to sleep after proxy.idle_sleep without a
 // connection through Mozilla, until the engine stops.
 func (d *Daemon) sleepWhenIdle(e *proxyEngine, stopped <-chan struct{}) {
+	// Under the phone app idle_sleep is always off (madshield-fx sets it at
+	// every start): a ticker would only wake the phone every 30 seconds to
+	// find that out again.
+	if phoneManaged.Load() && d.config().Proxy.IdleSleep.Duration() <= 0 {
+		<-stopped
+		return
+	}
 	ticker := time.NewTicker(idleCheckInterval)
 	defer ticker.Stop()
 	for {

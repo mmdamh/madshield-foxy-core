@@ -214,6 +214,8 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/power", s.handlePower)
 	mux.HandleFunc("POST /api/retry", s.handleRetry)
 	mux.HandleFunc("POST /api/network", s.handleNetwork)
+	mux.HandleFunc("POST /api/idle", s.handleIdle)
+	mux.HandleFunc("GET /api/runtime", s.handleRuntime)
 	mux.HandleFunc("POST /api/reconnect", s.handleReconnect)
 
 	mux.HandleFunc("GET /api/accounts", s.handleAccounts)

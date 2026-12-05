@@ -162,22 +162,40 @@ func newUpstreamH2Transport() (*http2.Transport, error) {
 // runKeepAlive pings the upstream connection periodically so a silently
 // dropped session is noticed while idle, rather than when a client next tries
 // to open a tunnel through it.
+//
+// While the phone app says the device is idle and the session carries no
+// client data, the PINGs come less often (nextKeepAlive); when the device
+// stops being idle the session PINGs at once.
 func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
-	ticker := time.NewTicker(upstreamKeepAliveInterval)
-	defer ticker.Stop()
+	timer := time.NewTimer(upstreamKeepAliveInterval)
+	defer timer.Stop()
 
 	misses := 0
+	lastTraffic, quietSince := s.watched.traffic(), time.Now()
 	for {
+		wake := keepAliveWake()
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-wake:
+			// The device stopped being idle: PING now, not at the end of
+			// a long idle interval (Go 1.23 timers need no draining).
+			timer.Stop()
+		case <-timer.C:
+		}
+		{
 			sent := time.Now()
+			t := s.watched.traffic()
+			if t-lastTraffic > keepAliveQuietBytes {
+				quietSince = sent
+			}
+			lastTraffic = t
 			pingCtx, cancel := context.WithTimeout(ctx, upstreamKeepAlivePingTimeout)
 			err := s.cc.Ping(pingCtx)
 			cancel()
 			if err == nil {
 				misses = 0
+				timer.Reset(nextKeepAlive(time.Since(quietSince)))
 				continue
 			}
 			if ctx.Err() != nil {
@@ -188,10 +206,13 @@ func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
 				// Busy, not dead: data came while the PING waited, or it
 				// waits behind an upload.
 				misses = 0
+				timer.Reset(upstreamKeepAliveInterval)
 				continue
 			}
 			if misses++; misses < upstreamKeepAliveMisses && !closed {
 				logx.Debug("upstream HTTP/2 keepalive PING unanswered proxy=%s misses=%d err=%s", s.proxyHost, misses, logx.Err(err))
+				// A missed PING is checked again soon, idle or not.
+				timer.Reset(upstreamKeepAliveInterval)
 				continue
 			}
 			s.alive.Store(false)

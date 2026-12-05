@@ -21,6 +21,8 @@
 //	MFX_UPSTREAM_CONNS             optional, 1 to 4: parallel sessions to Mozilla's proxy (proxy.upstream_connections); a
 //	                               network that throttles each connection on its own gives more speed with more of them
 //	MFX_TRANSPORT                  optional: h2 (HTTP/2 over TCP), h3 (HTTP/3 over QUIC), or h1 (a TLS connection per tunnel, HTTP/1.1) to Mozilla's proxy (proxy.transport)
+//	MFX_IDLE_KEEPALIVE_SECS        optional, 10 to 25 (0: off): how often a quiet session to Mozilla is PINGed while the app
+//	                               says the device is idle (POST /api/idle); otherwise every 5 s
 //	MFX_EDGE_SCAN                  optional: 1 lets the core look, rarely and cheaply, for a faster address of Mozilla's proxy inside its CDN's ranges (a few dozen handshakes per network, each verified against the proxy's own name)
 //	MFX_SYSTEM_DNS                 optional, comma-separated IPs of the phone's own DNS servers (plain DNS, port 53): the
 //	                               "system" lookups of the core (its fallback when the encrypted resolvers are blocked)
@@ -44,11 +46,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/mmdamh/madshield-foxy-core/core/internal/config"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/guardian"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/hellosplit"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/netcheck"
+	"github.com/mmdamh/madshield-foxy-core/core/internal/proxy"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/resolver"
 	"github.com/mmdamh/madshield-foxy-core/core/internal/service"
 )
@@ -98,6 +102,8 @@ func run(dataDir string) error {
 	if err := applyEnv(paths.Config); err != nil {
 		return err
 	}
+	// The app reports the network and the device's idleness itself: the core polls for neither.
+	service.SetPhoneManaged(true)
 	d, err := service.NewDaemon(paths, false)
 	if err != nil {
 		return err
@@ -210,6 +216,13 @@ func applyEnv(path string) error {
 			cfg.Proxy.UpstreamConnections = n
 		} else {
 			fmt.Fprintf(os.Stderr, "[madshield-fx] ignoring MFX_UPSTREAM_CONNS=%q\n", v)
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("MFX_IDLE_KEEPALIVE_SECS")); v != "" {
+		if n, convErr := strconv.Atoi(v); convErr == nil && n >= 0 && n <= 25 {
+			proxy.SetIdleKeepAliveInterval(time.Duration(n) * time.Second)
+		} else {
+			fmt.Fprintf(os.Stderr, "[madshield-fx] ignoring MFX_IDLE_KEEPALIVE_SECS=%q\n", v)
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("MFX_TRANSPORT")); v != "" {

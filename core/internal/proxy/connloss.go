@@ -20,6 +20,7 @@ import (
 type watchedConn struct {
 	net.Conn
 	lastRead atomic.Int64 // UnixNano of the last read that returned data
+	read     atomic.Int64 // bytes that arrived
 	written  atomic.Int64 // bytes the system took
 	// writtenAtRead is written when data last arrived.
 	writtenAtRead atomic.Int64
@@ -34,6 +35,7 @@ func newWatchedConn(conn net.Conn) *watchedConn {
 func (c *watchedConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
+		c.read.Add(int64(n))
 		c.lastRead.Store(time.Now().UnixNano())
 		c.writtenAtRead.Store(c.written.Load())
 	}
@@ -52,6 +54,11 @@ func (c *watchedConn) fail(err error) {
 	if err != nil {
 		c.errOnce.Do(func() { c.err.Store(&err) })
 	}
+}
+
+// traffic is how many bytes arrived and left, all told.
+func (c *watchedConn) traffic() int64 {
+	return c.read.Load() + c.written.Load()
 }
 
 // readSince reports whether data arrived at t or after.

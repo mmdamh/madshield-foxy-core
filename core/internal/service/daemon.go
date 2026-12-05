@@ -603,7 +603,9 @@ var (
 // connection by connection. The phone reports its own (NetworkChanged), and
 // where the networks cannot be read (macOS) nothing is watched.
 func (d *Daemon) watchNetwork() {
-	if runtime.GOOS == "android" {
+	// The phone app's core is built for GOOS=linux, so GOOS alone does not
+	// tell: it says so through SetPhoneManaged.
+	if runtime.GOOS == "android" || phoneManaged.Load() {
 		return
 	}
 	last, ok := networkNow()
@@ -626,6 +628,14 @@ func (d *Daemon) watchNetwork() {
 		d.networkChange(now != "")
 	}
 }
+
+// phoneManaged is set by the phone app's core (SetPhoneManaged): the app
+// reports the network (NetworkChanged) and the device's idleness, and keeps
+// proxy.idle_sleep off, so nothing here has to poll for them.
+var phoneManaged atomic.Bool
+
+// SetPhoneManaged says the core runs under the phone app (madshield-fx).
+func SetPhoneManaged(on bool) { phoneManaged.Store(on) }
 
 // networkSettleSteps space the reconnects after a network came back: the
 // report often comes before the new network routes anything (mobile data
